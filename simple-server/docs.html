@@ -196,6 +196,45 @@
             <div id="delete-channel-response" class="response"></div>
         </div>
 
+        <h2>🧠 Summary &amp; Preview Endpoints</h2>
+
+        <div class="endpoint">
+            <span class="method post">POST</span>
+            <strong>/api/v1/summaries/manual</strong> - Generate manual channel summary
+            <div class="form-group">
+                <label>Channel ID:</label>
+                <input type="text" id="summary-channel-id" placeholder="Enter channel ID">
+            </div>
+            <div class="form-group">
+                <label>Max Messages (optional, default 50):</label>
+                <input type="number" id="summary-max-messages" placeholder="50">
+            </div>
+            <div class="form-group">
+                <label>Format:</label>
+                <select id="summary-format">
+                    <option value="paragraph">paragraph</option>
+                    <option value="bullets">bullets</option>
+                </select>
+            </div>
+            <button onclick="generateSummary()">Generate Summary</button>
+            <div id="summary-response" class="response"></div>
+        </div>
+
+        <div class="endpoint">
+            <span class="method get">GET</span>
+            <strong>/api/v1/previews/channels/:channelId</strong> - Get "what you missed" preview
+            <div class="form-group">
+                <label>Channel ID:</label>
+                <input type="text" id="preview-channel-id" placeholder="Enter channel ID">
+            </div>
+            <div class="form-group">
+                <label>Max Highlights (optional, default 5):</label>
+                <input type="number" id="preview-max-highlights" placeholder="5">
+            </div>
+            <button onclick="generatePreview()">Get Preview</button>
+            <div id="preview-response" class="response"></div>
+        </div>
+
         <h2>🔧 Utility Endpoints</h2>
         
         <div class="endpoint">
@@ -466,6 +505,47 @@
 
             const response = await makeRequest('DELETE', '/api/channels/' + channelId);
             showResponse('delete-channel-response', response);
+        }
+
+        // Summary & Preview Functions
+        async function generateSummary() {
+            const channelId = document.getElementById('summary-channel-id').value;
+            const maxMessagesValue = document.getElementById('summary-max-messages').value;
+            const format = document.getElementById('summary-format').value;
+
+            if (!channelId) {
+                showResponse('summary-response', { status: 400, data: { error: 'Channel ID is required' } });
+                return;
+            }
+
+            const body = { channelId, options: {} };
+            if (maxMessagesValue) {
+                body.options.maxMessages = parseInt(maxMessagesValue, 10);
+            }
+            if (format) {
+                body.options.format = format;
+            }
+
+            const response = await makeRequest('POST', '/api/v1/summaries/manual', body);
+            showResponse('summary-response', response);
+        }
+
+        async function generatePreview() {
+            const channelId = document.getElementById('preview-channel-id').value;
+            const maxHighlightsValue = document.getElementById('preview-max-highlights').value;
+
+            if (!channelId) {
+                showResponse('preview-response', { status: 400, data: { error: 'Channel ID is required' } });
+                return;
+            }
+
+            let url = '/api/v1/previews/channels/' + encodeURIComponent(channelId);
+            if (maxHighlightsValue) {
+                url += '?maxHighlights=' + encodeURIComponent(maxHighlightsValue);
+            }
+
+            const response = await makeRequest('GET', url);
+            showResponse('preview-response', response);
         }
     </script>
 </body>

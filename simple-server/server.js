@@ -8,6 +8,8 @@ const { initializeDatabase } = require('./config/database');
 const authRoutes = require('./routes/auth');
 const serverRoutes = require('./routes/server');
 const channelRoutes = require('./routes/channel');
+const summaryRoutes = require('./routes/summary');
+const previewRoutes = require('./routes/preview');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -83,6 +85,10 @@ app.use('/api/servers', serverRoutes);
 
 // Channel routes
 app.use('/api/channels', channelRoutes);
+
+// Summary and preview routes (v1-style paths as per architecture doc)
+app.use('/api/v1/summaries', summaryRoutes);
+app.use('/api/v1/previews', previewRoutes);
 
 // API Documentation/Explorer
 app.get('/api/docs', (req, res) => {
