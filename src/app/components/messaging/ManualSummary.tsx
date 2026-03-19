@@ -210,13 +210,16 @@ export const ManualSummary: React.FC<ManualSummaryProps> = ({ messages, onClose 
     setAnnouncement('Generating summary…');
     const now   = new Date();
     const start = new Date(now.getTime() - hours * 60 * 60 * 1000);
+    const timeWindowMinutes = Math.max(1, Math.round(hours * 60));
 
     void (async () => {
       const localData = generateManualSummary(messages, users, start, now);
 
       // If we're not in a channel context or not authenticated yet, keep the existing (local) behavior.
       const channelId = messages.find((m) => m.channelId)?.channelId;
-      if (!channelId || !apiService.isAuthenticated()) {
+      const dmId = messages.find((m) => m.dmId)?.dmId;
+
+      if ((!channelId && !dmId) || !apiService.isAuthenticated()) {
         setSummaryData(localData);
         setIsGenerating(false);
         setAnnouncement(
@@ -228,14 +231,24 @@ export const ManualSummary: React.FC<ManualSummaryProps> = ({ messages, onClose 
       }
 
       try {
-        const result = await apiService.createManualSummary({
-          channelId,
-          options: {
-            // Keep backend workload bounded; UI stats still come from the local slice.
-            maxMessages: 50,
-            format: 'paragraph',
-          },
-        });
+        const result = channelId
+          ? await apiService.createManualSummary({
+              channelId,
+              options: {
+                // Keep backend workload bounded; UI stats still come from the local slice.
+                maxMessages: 50,
+                format: 'paragraph',
+                timeWindow: timeWindowMinutes,
+              },
+            })
+          : await apiService.createDmManualSummary({
+              dmId: dmId!,
+              options: {
+                maxMessages: 50,
+                format: 'paragraph',
+                timeWindow: timeWindowMinutes,
+              },
+            });
 
         const overview =
           typeof result?.summary === 'string' && result.summary.trim()

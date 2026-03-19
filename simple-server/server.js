@@ -12,6 +12,7 @@ const messageRoutes = require('./routes/messages');
 const directMessageRoutes = require('./routes/directMessages');
 const summaryRoutes = require('./routes/summary');
 const previewRoutes = require('./routes/preview');
+const readStateRoutes = require('./routes/readState');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -77,10 +78,18 @@ app.get('/api', (req, res) => {
         'POST /api/direct-messages': 'Create or get a direct message (protected)'
       },
       summaries: {
-        'POST /api/v1/summaries/manual': 'Generate a manual channel summary (protected)'
+        'POST /api/v1/summaries/manual': 'Generate a manual channel summary (protected)',
+        'POST /api/v1/summaries/manual/dms/:dmId': 'Generate a manual direct message summary (protected)'
       },
       previews: {
-        'GET /api/v1/previews/channels/:channelId': 'Get "what you missed" preview for a channel (protected)'
+        'GET /api/v1/previews/channels/:channelId': 'Get "what you missed" preview for a channel (protected)',
+        'GET /api/v1/previews/dms/:dmId': 'Get "what you missed" preview for a direct message (protected)'
+      },
+      readState: {
+        'POST /api/v1/read-state/channels/:channelId': 'Persist user last-read timestamp for a channel (protected)',
+        'GET /api/v1/read-state/channels': 'Fetch persisted last-read timestamps for all channels (protected)',
+        'POST /api/v1/read-state/dms/:dmId': 'Persist user last-read timestamp for a direct message (protected)',
+        'GET /api/v1/read-state/dms': 'Fetch persisted last-read timestamps for all direct messages (protected)'
       }
     }
   });
@@ -116,6 +125,7 @@ app.use('/api/direct-messages', directMessageRoutes);
 // Summary and preview routes (v1-style paths as per architecture doc)
 app.use('/api/v1/summaries', summaryRoutes);
 app.use('/api/v1/previews', previewRoutes);
+app.use('/api/v1/read-state', readStateRoutes);
 
 // API Documentation/Explorer
 app.get('/api/docs', (req, res) => {

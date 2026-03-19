@@ -335,10 +335,37 @@ class ApiService {
     return response.data?.directMessage;
   }
 
+  // Read-state Methods
+  async markChannelRead(channelId: string): Promise<void> {
+    await this.request(`/api/v1/read-state/channels/${encodeURIComponent(channelId)}`, {
+      method: 'POST'
+    });
+  }
+
+  async getChannelReadStates(): Promise<Array<{ channelId: string; lastReadAt: string }>> {
+    const response = await this.request<{ channelReadStates: Array<{ channelId: string; lastReadAt: string }> }>(
+      '/api/v1/read-state/channels',
+      { method: 'GET' }
+    );
+    return response.data?.channelReadStates || [];
+  }
+
+  async markDmRead(dmId: string): Promise<void> {
+    await this.request(`/api/v1/read-state/dms/${encodeURIComponent(dmId)}`, { method: 'POST' });
+  }
+
+  async getDmReadStates(): Promise<Array<{ dmId: string; lastReadAt: string }>> {
+    const response = await this.request<{ dmReadStates: Array<{ dmId: string; lastReadAt: string }> }>(
+      '/api/v1/read-state/dms',
+      { method: 'GET' }
+    );
+    return response.data?.dmReadStates || [];
+  }
+
   // AI Summary / Preview Methods
   async createManualSummary(payload: {
     channelId: string;
-    options?: { maxMessages?: number; format?: 'bullets' | 'paragraph' };
+    options?: { maxMessages?: number; format?: 'bullets' | 'paragraph'; timeWindow?: number };
   }): Promise<ManualSummaryResult> {
     const response = await this.request<ManualSummaryResult>('/api/v1/summaries/manual', {
       method: 'POST',
@@ -350,6 +377,22 @@ class ApiService {
     return response.data!;
   }
 
+  async createDmManualSummary(payload: {
+    dmId: string;
+    options?: { maxMessages?: number; format?: 'bullets' | 'paragraph'; timeWindow?: number };
+  }): Promise<ManualSummaryResult> {
+    const response = await this.request<ManualSummaryResult>(
+      `/api/v1/summaries/manual/dms/${encodeURIComponent(payload.dmId)}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          options: payload.options || {},
+        }),
+      }
+    );
+    return response.data!;
+  }
+
   async getChannelPreview(channelId: string, options?: { maxHighlights?: number }): Promise<ChannelPreviewResult> {
     const maxHighlights = options?.maxHighlights;
     const endpoint =
@@ -358,6 +401,18 @@ class ApiService {
             String(maxHighlights)
           )}`
         : `/api/v1/previews/channels/${encodeURIComponent(channelId)}`;
+    const response = await this.request<ChannelPreviewResult>(endpoint, { method: 'GET' });
+    return response.data!;
+  }
+
+  async getDmPreview(dmId: string, options?: { maxHighlights?: number }): Promise<ChannelPreviewResult> {
+    const maxHighlights = options?.maxHighlights;
+    const endpoint =
+      typeof maxHighlights === 'number'
+        ? `/api/v1/previews/dms/${encodeURIComponent(dmId)}?maxHighlights=${encodeURIComponent(
+            String(maxHighlights)
+          )}`
+        : `/api/v1/previews/dms/${encodeURIComponent(dmId)}`;
     const response = await this.request<ChannelPreviewResult>(endpoint, { method: 'GET' });
     return response.data!;
   }

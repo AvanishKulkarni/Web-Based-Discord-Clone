@@ -129,11 +129,7 @@ export const WhatYouMissed: React.FC<WhatYouMissedProps> = ({
   useEffect(() => {
     let cancelled = false;
 
-    // Only attempt preview generation for real channels (DM preview isn't implemented in backend routes).
-    if (!channelId || dmId) {
-      setRemoteSummary(null);
-      return;
-    }
+    // Preview generation is backend-driven for both channels and DMs.
 
     // If not logged in yet, keep existing behavior.
     if (!apiService.isAuthenticated()) {
@@ -143,6 +139,18 @@ export const WhatYouMissed: React.FC<WhatYouMissedProps> = ({
 
     void (async () => {
       try {
+        if (dmId) {
+          const result = await apiService.getDmPreview(dmId, { maxHighlights: 5 });
+          const s = highlightsToSummary(result?.highlights);
+          setRemoteSummary(s);
+          return;
+        }
+
+        if (!channelId) {
+          setRemoteSummary(null);
+          return;
+        }
+
         const result = await apiService.getChannelPreview(channelId, { maxHighlights: 5 });
         if (cancelled) return;
         const s = highlightsToSummary(result?.highlights);

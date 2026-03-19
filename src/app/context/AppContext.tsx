@@ -355,6 +355,29 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             // Fetch user's servers from backend
             await fetchUserServers();
             await fetchUserDirectMessages();
+
+            // Hydrate channel read state from backend so unread badges match server truth.
+            const hydrated: Record<string, Date> = {};
+
+            try {
+              const channelReadStates = await apiService.getChannelReadStates();
+              for (const s of channelReadStates) {
+                hydrated[s.channelId] = new Date(s.lastReadAt);
+              }
+            } catch (error) {
+              console.error('Failed to hydrate channel read state:', error);
+            }
+
+            try {
+              const dmReadStates = await apiService.getDmReadStates();
+              for (const s of dmReadStates) {
+                hydrated[s.dmId] = new Date(s.lastReadAt);
+              }
+            } catch (error) {
+              console.error('Failed to hydrate DM read state:', error);
+            }
+
+            setLastReadMessages(hydrated);
           }
         } catch (error) {
           console.error('Failed to restore authentication:', error);
@@ -782,23 +805,47 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const markAsRead = (channelId?: string, dmId?: string) => {
+    const now = new Date();
+
     if (channelId) {
-      setLastReadMessages({ ...lastReadMessages, [channelId]: new Date() });
+      // Update local unread UI immediately.
+      setLastReadMessages({ ...lastReadMessages, [channelId]: now });
+
+      // Persist so backend previews/summaries compute "since last read" correctly.
+      if (apiService.isAuthenticated()) {
+        void apiService.markChannelRead(channelId).catch((error) => {
+          console.error('Failed to persist channel read state:', error);
+        });
+      }
     } else if (dmId) {
-      setLastReadMessages({ ...lastReadMessages, [dmId]: new Date() });
+      // Update local unread UI immediately, then persist so read state survives reloads.
+      setLastReadMessages({ ...lastReadMessages, [dmId]: now });
+      if (apiService.isAuthenticated()) {
+        void apiService.markDmRead(dmId).catch((error) => {
+          console.error('Failed to persist DM read state:', error);
+        });
+      }
     }
   };
 
   const getUnreadCount = (channelId?: string, dmId?: string) => {
-    const lastRead = lastReadMessages[channelId || dmId || ''];
-    if (!lastRead) return 0;
     const messagesToCheck = channelId ? messages.filter(m => m.channelId === channelId) : messages.filter(m => m.dmId === dmId);
+    const lastRead =
+      lastReadMessages[channelId || dmId || ''] ||
+      // Match backend preview logic: if there's no persisted read-state, fall back to "last 60 minutes".
+      ((channelId || dmId) ? new Date(Date.now() - 60 * 60 * 1000) : null);
+
+    if (!lastRead) return 0;
+
     return messagesToCheck.filter(m => new Date(m.timestamp).getTime() > new Date(lastRead).getTime()).length;
   };
 
   const getUnreadMessages = (channelId?: string, dmId?: string) => {
     const id = channelId || dmId || '';
-    const lastRead = lastReadMessages[id];
+    const lastRead =
+      lastReadMessages[id] ||
+      // Match backend preview logic: if there's no persisted read-state, fall back to "last 60 minutes".
+      ((channelId || dmId) ? new Date(Date.now() - 60 * 60 * 1000) : null);
     console.log('getUnreadMessages called:', { channelId, dmId, id, lastRead });
     
     if (!lastRead) {

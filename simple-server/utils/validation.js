@@ -35,6 +35,15 @@ const summaryRequestSchema = Joi.object({
   }).optional()
 });
 
+// DM summary request schema: dmId is taken from the URL param.
+const dmSummaryRequestSchema = Joi.object({
+  options: Joi.object({
+    maxMessages: Joi.number().integer().min(1).max(200).optional(),
+    timeWindow: Joi.number().integer().min(1).max(24 * 60).optional(),
+    format: Joi.string().valid('bullets', 'paragraph').optional()
+  }).optional()
+});
+
 // Message validation schemas
 const messageSchema = Joi.object({
   content: Joi.string().min(1).max(4000).required(),
@@ -65,6 +74,7 @@ module.exports = {
   serverSchema,
   channelSchema,
   summaryRequestSchema,
+  dmSummaryRequestSchema,
   messageSchema,
   validate
 };
