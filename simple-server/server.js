@@ -8,6 +8,8 @@ const { initializeDatabase } = require('./config/database');
 const authRoutes = require('./routes/auth');
 const serverRoutes = require('./routes/server');
 const channelRoutes = require('./routes/channel');
+const messageRoutes = require('./routes/messages');
+const directMessageRoutes = require('./routes/directMessages');
 const summaryRoutes = require('./routes/summary');
 const previewRoutes = require('./routes/preview');
 
@@ -60,6 +62,25 @@ app.get('/api', (req, res) => {
         'PUT /api/channels/:channelId': 'Update channel (protected)',
         'DELETE /api/channels/:channelId': 'Delete channel (protected)',
         'PUT /api/channels/server/:serverId/reorder': 'Reorder channels in server (protected)'
+      },
+      messages: {
+        'GET /api/messages/channels/:channelId': 'Get messages for a channel (protected)',
+        'GET /api/messages/dm/:dmId': 'Get messages for a direct message (protected)',
+        'POST /api/messages': 'Create a new message (protected)',
+        'PUT /api/messages/:messageId': 'Edit a message (protected)',
+        'DELETE /api/messages/:messageId': 'Delete a message (protected)',
+        'GET /api/messages/:messageId/reactions': 'Get reactions for a message (protected)',
+        'POST /api/messages/:messageId/reactions/toggle': 'Toggle message reaction (protected)'
+      },
+      directMessages: {
+        'GET /api/direct-messages': 'Get direct messages for current user (protected)',
+        'POST /api/direct-messages': 'Create or get a direct message (protected)'
+      },
+      summaries: {
+        'POST /api/v1/summaries/manual': 'Generate a manual channel summary (protected)'
+      },
+      previews: {
+        'GET /api/v1/previews/channels/:channelId': 'Get "what you missed" preview for a channel (protected)'
       }
     }
   });
@@ -85,6 +106,12 @@ app.use('/api/servers', serverRoutes);
 
 // Channel routes
 app.use('/api/channels', channelRoutes);
+
+// Message routes
+app.use('/api/messages', messageRoutes);
+
+// Direct message routes
+app.use('/api/direct-messages', directMessageRoutes);
 
 // Summary and preview routes (v1-style paths as per architecture doc)
 app.use('/api/v1/summaries', summaryRoutes);

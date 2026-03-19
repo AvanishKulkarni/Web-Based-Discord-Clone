@@ -194,7 +194,7 @@ class ApiService {
   }
 
   // Channel Management Methods
-  async createChannel(name: string, serverId: string): Promise<Channel> {
+  async createChannel(serverId: string, name: string): Promise<Channel> {
     const response = await this.request<Channel>('/api/channels', {
       method: 'POST',
       body: JSON.stringify({ name, serverId }),
@@ -225,6 +225,98 @@ class ApiService {
     await this.request(`/api/channels/${channelId}`, {
       method: 'DELETE',
     });
+  }
+
+  // Message Methods
+  async getChannelMessages(
+    channelId: string,
+    options?: { limit?: number; before?: string }
+  ): Promise<any[]> {
+    const limit = options?.limit ?? 50;
+    const before = options?.before;
+    const url = before
+      ? `/api/messages/channels/${channelId}?limit=${limit}&before=${encodeURIComponent(before)}`
+      : `/api/messages/channels/${channelId}?limit=${limit}`;
+
+    const response = await this.request<{ messages: any[] }>(url);
+    return response.data?.messages || [];
+  }
+
+  async getDmMessages(
+    dmId: string,
+    options?: { limit?: number; before?: string }
+  ): Promise<any[]> {
+    const limit = options?.limit ?? 50;
+    const before = options?.before;
+    const url = before
+      ? `/api/messages/dm/${dmId}?limit=${limit}&before=${encodeURIComponent(before)}`
+      : `/api/messages/dm/${dmId}?limit=${limit}`;
+
+    const response = await this.request<{ messages: any[] }>(url);
+    return response.data?.messages || [];
+  }
+
+  async createMessage(payload: {
+    content: string;
+    channelId?: string;
+    dmId?: string;
+    replyToId?: string;
+    serverInviteId?: string;
+  }): Promise<any> {
+    const response = await this.request<{ message: any }>('/api/messages', {
+      method: 'POST',
+      body: JSON.stringify({
+        content: payload.content,
+        channelId: payload.channelId,
+        dmId: payload.dmId,
+        replyToId: payload.replyToId,
+        serverInviteId: payload.serverInviteId,
+      }),
+    });
+
+    return response.data?.message;
+  }
+
+  async editMessage(messageId: string, content: string): Promise<any> {
+    const response = await this.request<{ message: any }>(`/api/messages/${messageId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ content }),
+    });
+    return response.data?.message;
+  }
+
+  async deleteMessage(messageId: string): Promise<void> {
+    await this.request(`/api/messages/${messageId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async toggleReaction(messageId: string, emoji: string): Promise<{ reactions: any[] }> {
+    const response = await this.request<{ messageId: string; reactions: any[]; added: boolean }>(
+      `/api/messages/${messageId}/reactions/toggle`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ emoji }),
+      }
+    );
+
+    return { reactions: response.data?.reactions || [] };
+  }
+
+  // Direct Message Methods
+  async getDirectMessages(): Promise<any[]> {
+    const response = await this.request<{ directMessages: any[] }>('/api/direct-messages', {
+      method: 'GET',
+    });
+    return response.data?.directMessages || [];
+  }
+
+  async createDirectMessage(userId: string): Promise<any> {
+    const response = await this.request<{ directMessage: any }>('/api/direct-messages', {
+      method: 'POST',
+      body: JSON.stringify({ userId }),
+    });
+    return response.data?.directMessage;
   }
 }
 

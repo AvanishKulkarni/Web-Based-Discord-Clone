@@ -236,7 +236,7 @@ interface AppContextType {
   setSelectedDM: (dm: DirectMessage | null) => void;
   createServer: (name: string, icon: string) => void;
   deleteServer: (serverId: string) => void;
-  updateServerSettings: (serverId: string, name: string, icon: string) => void;
+  updateServer: (serverId: string, name: string, icon: string) => void;
   sendServerInvite: (serverId: string, userId: string) => void;
   acceptServerInvite: (inviteId: string) => void;
   declineServerInvite: (inviteId: string) => void;
@@ -296,6 +296,46 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
+  const mapBackendMessageRowToFrontend = (row: any): Message => {
+    return {
+      id: row.id,
+      content: row.content,
+      authorId: row.author_id,
+      channelId: row.channel_id || undefined,
+      dmId: row.dm_id || undefined,
+      timestamp: new Date(row.timestamp),
+      edited: !!row.edited,
+      replyToId: row.reply_to_id || undefined,
+      serverInviteId: row.server_invite_id || undefined,
+      reactions: row.reactions || undefined,
+    };
+  };
+
+  const mergeUsersFromMessageRows = (rows: any[]) => {
+    if (!rows || rows.length === 0) return;
+
+    const authorUsers: User[] = rows
+      .filter((r) => r.author_id && r.username)
+      .map((r) => ({
+        id: r.author_id,
+        username: r.username,
+        displayName: r.display_name || undefined,
+        email: '',
+        avatar: r.avatar,
+        status: 'online',
+      }));
+
+    if (authorUsers.length === 0) return;
+
+    setUsers((prev) => {
+      const existingById = new Map(prev.map((u) => [u.id, u]));
+      for (const u of authorUsers) {
+        if (!existingById.has(u.id)) existingById.set(u.id, u);
+      }
+      return Array.from(existingById.values());
+    });
+  };
+
   // Check for existing authentication on app load
   useEffect(() => {
     const checkAuth = async () => {
@@ -311,6 +351,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               status: 'online',
             };
             setCurrentUser(user);
+            
+            // Fetch user's servers from backend
+            await fetchUserServers();
+            await fetchUserDirectMessages();
           }
         } catch (error) {
           console.error('Failed to restore authentication:', error);
@@ -323,38 +367,127 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     checkAuth();
   }, []);
 
-  const createServer = (name: string, icon: string) => {
+  // Fetch messages whenever you switch rooms/chats
+  useEffect(() => {
     if (!currentUser) return;
-    const newServer: Server = {
-      id: `s${servers.length + 1}`,
-      name,
-      icon,
-      ownerId: currentUser.id,
-      members: [currentUser.id],
-    };
-    setServers([...servers, newServer]);
 
-    // Create default general channel
-    const generalChannel: Channel = {
-      id: `c${channels.length + 1}`,
-      name: 'general',
-      serverId: newServer.id,
-    };
-    setChannels([...channels, generalChannel]);
-  };
+    let cancelled = false;
+    const run = async () => {
+      try {
+        if (selectedChannel?.id) {
+          const rows = await apiService.getChannelMessages(selectedChannel.id);
+          if (cancelled) return;
+          mergeUsersFromMessageRows(rows);
+          setMessages(rows.map(mapBackendMessageRowToFrontend));
+          setReplyingTo(null);
+          return;
+        }
 
-  const deleteServer = (serverId: string) => {
-    setServers(servers.filter((s) => s.id !== serverId));
-    setChannels(channels.filter((c) => c.serverId !== serverId));
-    setMessages(messages.filter((m) => !channels.find((c) => c.id === m.channelId && c.serverId === serverId)));
-    if (selectedServer?.id === serverId) {
-      setSelectedServer(null);
-      setSelectedChannel(null);
+        if (selectedDM?.id) {
+          const rows = await apiService.getDmMessages(selectedDM.id);
+          if (cancelled) return;
+          mergeUsersFromMessageRows(rows);
+          setMessages(rows.map(mapBackendMessageRowToFrontend));
+          setReplyingTo(null);
+          return;
+        }
+
+        // No selection: clear the message list so the UI doesn't show stale messages.
+        setMessages([]);
+        setReplyingTo(null);
+      } catch (error) {
+        console.error('Failed to fetch messages:', error);
+        if (cancelled) return;
+        setMessages([]);
+      }
+    };
+
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedChannel?.id, selectedDM?.id, currentUser?.id]);
+
+  const createServer = async (name: string, icon: string) => {
+    if (!currentUser) return;
+
+    try {
+      const backendResponse = (await apiService.createServer(name, icon)) as any;
+      const serverData = backendResponse?.data || backendResponse?.server || backendResponse;
+
+      if (!serverData || !serverData.id) {
+        throw new Error('Backend did not return a valid server object.');
+      }
+
+      const newServer: Server = {
+        id: serverData.id,
+        name: serverData.name,
+        icon: serverData.icon || icon || '📁',
+        ownerId: serverData.owner_id || currentUser.id, 
+        members: [currentUser.id],
+      };
+
+      setServers([...servers, newServer]);
+      
+      // The backend already creates the default "general" channel.
+      // Fetch channels for this new server so UI matches the database state.
+      try {
+        await fetchChannels([newServer.id]);
+      } catch (channelError) {
+        console.error('Failed to fetch channels for new server:', channelError);
+      }
+
+      setSelectedServer(newServer);
+      
+    } catch (error) {
+      console.error('Failed to create server:', error);
     }
   };
 
-  const updateServerSettings = (serverId: string, name: string, icon: string) => {
-    setServers(servers.map((s) => (s.id === serverId ? { ...s, name, icon } : s)));
+  const deleteServer = async (serverId: string) => {
+    try {
+      await apiService.deleteServer(serverId);
+
+      setServers(prevServers => prevServers.filter(server => server.id !== serverId));
+
+      if (selectedServer?.id === serverId) {
+        setSelectedServer(null);
+      }
+
+      setChannels(prevChannels => prevChannels.filter(channel => channel.serverId !== serverId));
+
+    } catch (error) {
+      console.error('Failed to delete server:', error);
+      throw error; 
+    }
+  };
+
+  const updateServer = async (serverId: string, name: string, icon: string) => {
+    try {
+      // 1. Tell the backend to update the server
+      // We wait for this to finish so we don't update the UI if the database fails
+      await apiService.updateServer(serverId, {name, icon});
+
+      // 2. Update the main servers list in the UI
+      setServers(prevServers => 
+        prevServers.map(server => 
+          server.id === serverId 
+            ? { ...server, name, icon } // Update the matching server
+            : server                    // Leave all other servers alone
+        )
+      );
+
+      // 3. If the user is currently looking at the server they just updated,
+      // we need to update the 'selectedServer' state too so the header changes instantly!
+      if (selectedServer?.id === serverId) {
+        setSelectedServer(prev => prev ? { ...prev, name, icon } : prev);
+      }
+
+    } catch (error) {
+      console.error('Failed to update server:', error);
+      // If this fails, the UI won't update, which is good! 
+      // It prevents the user from thinking it saved when it didn't.
+    }
   };
 
   const sendServerInvite = (serverId: string, userId: string) => {
@@ -431,99 +564,109 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
   };
 
-  const createChannel = (serverId: string, name: string) => {
-    const newChannel: Channel = {
-      id: `c${channels.length + 1}`,
-      name,
-      serverId,
-    };
-    setChannels([...channels, newChannel]);
-  };
+  const createChannel = async (serverId: string, name: string) => {
+    try {
+      const backendResponse = (await apiService.createChannel(serverId, name)) as any;
+      
+      const channelData = backendResponse?.data || backendResponse?.channel || backendResponse;
 
-  const sendMessage = (content: string, channelId?: string, dmId?: string, replyToId?: string, serverInviteId?: string) => {
-    if (!currentUser) return;
-    const newMessage: Message = {
-      id: `m${messages.length + 1}`,
-      content,
-      authorId: currentUser.id,
-      channelId,
-      dmId,
-      timestamp: new Date(),
-      replyToId,
-      serverInviteId,
-    };
-    setMessages([...messages, newMessage]);
+      if (!channelData || !channelData.id) {
+        throw new Error('Backend did not return a valid channel object.');
+      }
 
-    // Update DM last message time
-    if (dmId) {
-      setDirectMessages(
-        directMessages.map((dm) =>
-          dm.id === dmId ? { ...dm, lastMessageTime: new Date() } : dm
-        )
-      );
+      const newChannel: Channel = {
+        id: channelData.id,
+        name: channelData.name,
+        serverId: channelData.server_id || channelData.serverId || serverId,
+      };
+
+      setChannels(prevChannels => [...prevChannels, newChannel]);
+
+      // 4. (Optional) Automatically switch the user's view to the new channel
+      // setSelectedChannel(newChannel); 
+      
+    } catch (error) {
+      console.error('Failed to create channel:', error);
+      throw error; 
     }
   };
 
+  const sendMessage = (
+    content: string,
+    channelId?: string,
+    dmId?: string,
+    replyToId?: string,
+    serverInviteId?: string
+  ) => {
+    if (!currentUser) return;
+
+    void (async () => {
+      try {
+        const messageRow = await apiService.createMessage({
+          content,
+          channelId,
+          dmId,
+          replyToId,
+          serverInviteId,
+        });
+
+        // Update author info so MessageItem can render the author avatar/name.
+        mergeUsersFromMessageRows([messageRow]);
+        setMessages((prev) => [...prev, mapBackendMessageRowToFrontend(messageRow)]);
+
+        // Update DM last message time so the DM list sorts correctly.
+        if (dmId) {
+          setDirectMessages((prev) =>
+            prev.map((dm) => (dm.id === dmId ? { ...dm, lastMessageTime: new Date() } : dm))
+          );
+        }
+      } catch (error) {
+        console.error('Failed to send message:', error);
+      }
+    })();
+  };
+
   const editMessage = (messageId: string, newContent: string) => {
-    setMessages(
-      messages.map((m) =>
-        m.id === messageId ? { ...m, content: newContent, edited: true } : m
-      )
-    );
+    if (!currentUser) return;
+
+    void (async () => {
+      try {
+        const messageRow = await apiService.editMessage(messageId, newContent);
+        mergeUsersFromMessageRows([messageRow]);
+        const mapped = mapBackendMessageRowToFrontend(messageRow);
+        setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, ...mapped } : m)));
+      } catch (error) {
+        console.error('Failed to edit message:', error);
+      }
+    })();
   };
 
   const deleteMessage = (messageId: string) => {
-    setMessages(messages.filter((m) => m.id !== messageId));
+    if (!currentUser) return;
+
+    void (async () => {
+      try {
+        await apiService.deleteMessage(messageId);
+        setMessages((prev) => prev.filter((m) => m.id !== messageId));
+      } catch (error) {
+        console.error('Failed to delete message:', error);
+      }
+    })();
   };
 
   const toggleReaction = (messageId: string, emoji: string) => {
     if (!currentUser) return;
-    
-    setMessages(
-      messages.map((m) => {
-        if (m.id !== messageId) return m;
-        
-        const reactions = m.reactions || [];
-        const existingReaction = reactions.find((r) => r.emoji === emoji);
-        
-        if (existingReaction) {
-          // If user already reacted with this emoji, remove their reaction
-          const userIndex = existingReaction.users.indexOf(currentUser.id);
-          if (userIndex > -1) {
-            const updatedUsers = existingReaction.users.filter((id) => id !== currentUser.id);
-            if (updatedUsers.length === 0) {
-              // Remove reaction entirely if no users left
-              return {
-                ...m,
-                reactions: reactions.filter((r) => r.emoji !== emoji),
-              };
-            } else {
-              // Update the reaction with remaining users
-              return {
-                ...m,
-                reactions: reactions.map((r) =>
-                  r.emoji === emoji ? { ...r, users: updatedUsers } : r
-                ),
-              };
-            }
-          } else {
-            // Add user to existing reaction
-            return {
-              ...m,
-              reactions: reactions.map((r) =>
-                r.emoji === emoji ? { ...r, users: [...r.users, currentUser.id] } : r
-              ),
-            };
-          }
-        } else {
-          // Add new reaction
-          return {
-            ...m,
-            reactions: [...reactions, { emoji, users: [currentUser.id] }],
-          };
-        }
-      })
-    );
+
+    void (async () => {
+      try {
+        const { reactions } = await apiService.toggleReaction(messageId, emoji);
+        setMessages((prev) =>
+          prev.map((m) => (m.id === messageId ? { ...m, reactions } : m))
+        );
+      } catch (error) {
+        console.error('Failed to toggle reaction:', error);
+      }
+    })();
   };
 
   const sendFriendRequest = (toUserId: string) => {
@@ -563,23 +706,61 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const createDirectMessage = (userId: string) => {
     if (!currentUser) return;
+
     const exists = directMessages.find(
       (dm) =>
         dm.participants.includes(currentUser.id) && dm.participants.includes(userId)
     );
-    if (!exists) {
-      const newDM: DirectMessage = {
-        id: `dm${directMessages.length + 1}`,
-        participants: [currentUser.id, userId],
-        lastMessageTime: new Date(),
-      };
-      setDirectMessages([...directMessages, newDM]);
-      setSelectedDM(newDM);
-    } else {
+
+    if (exists) {
       setSelectedDM(exists);
+      setSelectedServer(null);
+      setSelectedChannel(null);
+      setReplyingTo(null);
+      return;
     }
-    setSelectedServer(null);
-    setSelectedChannel(null);
+
+    void (async () => {
+      try {
+        const dmRow = await apiService.createDirectMessage(userId);
+
+        const newDM: DirectMessage = {
+          id: dmRow.id,
+          participants: dmRow.participants,
+          lastMessageTime: new Date(dmRow.last_message_time),
+        };
+
+        setDirectMessages((prev) => {
+          const alreadyThere = prev.some((d) => d.id === newDM.id);
+          if (alreadyThere) return prev;
+          return [...prev, newDM];
+        });
+
+        // Upsert the other user so DM list/header can render.
+        if (dmRow.other_user_id && dmRow.username) {
+          const otherUser: User = {
+            id: dmRow.other_user_id,
+            username: dmRow.username,
+            displayName: dmRow.display_name || undefined,
+            email: '',
+            avatar: dmRow.avatar,
+            status: (dmRow.status || 'online') as User['status'],
+          };
+
+          setUsers((prev) => {
+            if (prev.some((u) => u.id === otherUser.id)) return prev;
+            return [...prev, otherUser];
+          });
+        }
+
+        setSelectedDM(newDM);
+        setSelectedServer(null);
+        setSelectedChannel(null);
+        setReplyingTo(null);
+      } catch (error) {
+        console.error('Failed to create direct message:', error);
+      }
+    })();
   };
 
   const updateUserStatus = (status: User['status']) => {
@@ -636,7 +817,109 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return unread;
   };
 
-  // Authentication functions
+  const fetchUserServers = async () => {
+    try {
+      const backendResponse = (await apiService.getServers()) as any;
+      
+      const serverArray = Array.isArray(backendResponse) 
+        ? backendResponse 
+        : backendResponse?.data || backendResponse?.servers || [];
+
+      if (!Array.isArray(serverArray)) {
+        throw new Error('Expected an array of servers.');
+      }
+
+      const transformedServers: Server[] = serverArray.map((server: any) => {
+        const serverMembers = server.members || [];
+        if (server.owner_id && !serverMembers.includes(server.owner_id)) {
+          serverMembers.push(server.owner_id);
+        }
+
+        // if (currentUser && !serverMembers.includes(currentUser.id)) {
+        //   serverMembers.push(currentUser.id);
+        // }
+
+        return {
+          id: server.id, 
+          name: server.name,
+          icon: server.icon || '📁',
+          ownerId: server.owner_id, 
+          members: serverMembers, 
+        };
+      });
+
+      setServers([...mockServers, ...transformedServers]);
+
+      const backendServerIds = transformedServers.map(server => server.id);
+      if (backendServerIds.length > 0) {
+        await fetchChannels(backendServerIds);
+      }
+
+    } catch (error) {
+      console.error('Failed to fetch user servers. Detailed error:', error);
+      setServers(mockServers);
+    }
+  };
+
+  const fetchChannels = async (serverIds: string[]) => {
+    try {
+      // Fetch channels for all the backend servers we just found
+      const channelPromises = serverIds.map(id => apiService.getChannels(id));
+      const backendResponses = await Promise.all(channelPromises);
+      
+      // Flatten the array of arrays into a single list of channels
+      const allBackendChannels = backendResponses.flat() as any[];
+
+      const transformedChannels: Channel[] = allBackendChannels.map((channel: any) => ({
+        id: channel.id,
+        name: channel.name,
+        serverId: channel.server_id || channel.serverId, 
+      }));
+
+      // Merge mock channels with the real backend channels
+      setChannels([...mockChannels, ...transformedChannels]);
+    } catch (error) {
+      console.error('Failed to fetch channels. Detailed error:', error);
+      // Keep only mock channels if the fetch fails
+      setChannels(mockChannels);
+    }
+  };
+
+  const fetchUserDirectMessages = async () => {
+    try {
+      const dmRows = await apiService.getDirectMessages();
+      const mapped: DirectMessage[] = (dmRows || []).map((row: any) => ({
+        id: row.id,
+        participants: row.participants,
+        lastMessageTime: new Date(row.last_message_time),
+      }));
+
+      setDirectMessages(mapped);
+
+      // Upsert other user(s) so DM list/header can render.
+      const otherUsers: User[] = (dmRows || [])
+        .filter((r: any) => r.other_user_id && r.username)
+        .map((r: any) => ({
+          id: r.other_user_id,
+          username: r.username,
+          displayName: r.display_name || undefined,
+          email: '',
+          avatar: r.avatar,
+          status: (r.status || 'online') as User['status'],
+        }));
+
+      setUsers((prev) => {
+        const existingById = new Map(prev.map((u) => [u.id, u]));
+        for (const u of otherUsers) {
+          if (!existingById.has(u.id)) existingById.set(u.id, u);
+        }
+        return Array.from(existingById.values());
+      });
+    } catch (error) {
+      console.error('Failed to fetch direct messages. Keeping existing mock state:', error);
+    }
+  };
+
   const login = async (email: string, password: string): Promise<boolean> => {
     try {
       const response = await apiService.login(email, password);
@@ -706,7 +989,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setSelectedDM,
       createServer,
       deleteServer,
-      updateServerSettings,
+      updateServer,
       sendServerInvite,
       acceptServerInvite,
       declineServerInvite,

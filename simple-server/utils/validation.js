@@ -15,7 +15,8 @@ const loginSchema = Joi.object({
 // Server validation schemas
 const serverSchema = Joi.object({
   name: Joi.string().min(1).max(100).required(),
-  icon: Joi.string().uri().optional()
+  // Removed .uri() and added .allow('', null) so empty icons don't crash it
+  icon: Joi.string().allow('', null).optional() 
 });
 
 // Channel validation schemas
@@ -33,6 +34,15 @@ const summaryRequestSchema = Joi.object({
     format: Joi.string().valid('bullets', 'paragraph').optional()
   }).optional()
 });
+
+// Message validation schemas
+const messageSchema = Joi.object({
+  content: Joi.string().min(1).max(4000).required(),
+  channelId: Joi.string().optional(),
+  dmId: Joi.string().optional(),
+  replyToId: Joi.string().optional(),
+  serverInviteId: Joi.string().optional()
+}).or('channelId', 'dmId');
 
 // Generic validation middleware
 const validate = (schema) => {
@@ -55,5 +65,6 @@ module.exports = {
   serverSchema,
   channelSchema,
   summaryRequestSchema,
+  messageSchema,
   validate
 };
