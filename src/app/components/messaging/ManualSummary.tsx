@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import { Sparkles, X, Clock, MessageSquare, TrendingUp, Users, AlertCircle } from 'lucide-react';
 import { Message } from '../../types';
+import { apiService } from '../../services/apiService';
 
 interface ManualSummaryProps {
   messages: Message[];
@@ -123,6 +124,17 @@ const generateManualSummary = (
   };
 };
 
+const parseBulletSummary = (summary: string): string[] => {
+  if (!summary) return [];
+  return summary
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => l.replace(/^[-*•]\s+/, '').trim())
+    .filter(Boolean)
+    .slice(0, 10);
+};
+
 // ─── Component ────────────────────────────────────────────────────────────────
 export const ManualSummary: React.FC<ManualSummaryProps> = ({ messages, onClose }) => {
   const { users } = useApp();
@@ -198,16 +210,57 @@ export const ManualSummary: React.FC<ManualSummaryProps> = ({ messages, onClose 
     setAnnouncement('Generating summary…');
     const now   = new Date();
     const start = new Date(now.getTime() - hours * 60 * 60 * 1000);
-    setTimeout(() => {
-      const data = generateManualSummary(messages, users, start, now);
-      setSummaryData(data);
-      setIsGenerating(false);
-      setAnnouncement(
-        data.stats.totalMessages === 0
-          ? 'No messages found in this time range.'
-          : `Summary ready. ${data.stats.totalMessages} message${data.stats.totalMessages !== 1 ? 's' : ''} found.`
-      );
-    }, 650);
+
+    void (async () => {
+      const localData = generateManualSummary(messages, users, start, now);
+
+      // If we're not in a channel context or not authenticated yet, keep the existing (local) behavior.
+      const channelId = messages.find((m) => m.channelId)?.channelId;
+      if (!channelId || !apiService.isAuthenticated()) {
+        setSummaryData(localData);
+        setIsGenerating(false);
+        setAnnouncement(
+          localData.stats.totalMessages === 0
+            ? 'No messages found in this time range.'
+            : `Summary ready. ${localData.stats.totalMessages} message${localData.stats.totalMessages !== 1 ? 's' : ''} found.`
+        );
+        return;
+      }
+
+      try {
+        const result = await apiService.createManualSummary({
+          channelId,
+          options: {
+            // Keep backend workload bounded; UI stats still come from the local slice.
+            maxMessages: 50,
+            format: 'paragraph',
+          },
+        });
+
+        const overview =
+          typeof result?.summary === 'string' && result.summary.trim()
+            ? result.summary.trim()
+            : localData.overview;
+
+        const maybeTopics = parseBulletSummary(result?.format === 'bullets' ? result.summary : '');
+
+        setSummaryData({
+          ...localData,
+          overview,
+          keyTopics: localData.keyTopics.length ? localData.keyTopics : maybeTopics,
+        });
+      } catch (e) {
+        // If the API fails (missing membership, server down, etc.), fall back to the existing local behavior.
+        setSummaryData(localData);
+      } finally {
+        setIsGenerating(false);
+        setAnnouncement(
+          localData.stats.totalMessages === 0
+            ? 'No messages found in this time range.'
+            : `Summary ready. ${localData.stats.totalMessages} message${localData.stats.totalMessages !== 1 ? 's' : ''} found.`
+        );
+      }
+    })();
   }, [messages, users]);
 
   useEffect(() => { generate(3); }, []); // eslint-disable-line react-hooks/exhaustive-deps

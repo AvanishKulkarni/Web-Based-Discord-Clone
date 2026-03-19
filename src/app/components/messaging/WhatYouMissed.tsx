@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Sparkles, ChevronDown, ChevronUp, X, ArrowDown } from 'lucide-react';
 import { Message } from '../../types';
+import { apiService } from '../../services/apiService';
 
 interface WhatYouMissedProps {
   unreadMessages: Message[];
@@ -73,6 +74,35 @@ const formatTimestamp = (date: Date) => {
   return `${days}d ago`;
 };
 
+const highlightsToSummary = (highlights: any): string | null => {
+  if (!highlights) return null;
+  let arr: any[] | null = null;
+  if (Array.isArray(highlights)) arr = highlights;
+  else if (typeof highlights === 'string') {
+    try {
+      const parsed = JSON.parse(highlights);
+      if (Array.isArray(parsed)) arr = parsed;
+    } catch {
+      // ignore
+    }
+  }
+  if (!arr || arr.length === 0) return null;
+
+  const text = arr
+    .map((h) => {
+      if (!h) return null;
+      if (typeof h === 'string') return h.trim();
+      if (typeof h.text === 'string') return h.text.trim();
+      if (typeof h.summary === 'string') return h.summary.trim();
+      if (typeof h.highlight === 'string') return h.highlight.trim();
+      return null;
+    })
+    .filter(Boolean)
+    .slice(0, 5) as string[];
+
+  return text.length ? text.join(' · ') : null;
+};
+
 export const WhatYouMissed: React.FC<WhatYouMissedProps> = ({
   unreadMessages,
   onDismiss,
@@ -83,12 +113,50 @@ export const WhatYouMissed: React.FC<WhatYouMissedProps> = ({
   const { users } = useApp();
   const [isExpanded, setIsExpanded] = useState(false);
 
-  const hardcodedSummary = getHardcodedSummary(channelId, dmId);
-  const summary = hardcodedSummary || generateAutomaticSummary(unreadMessages, users);
+  const [remoteSummary, setRemoteSummary] = useState<string | null>(null);
+
+  const hardcodedSummary = useMemo(() => getHardcodedSummary(channelId, dmId), [channelId, dmId]);
+  const localSummary = useMemo(
+    () => generateAutomaticSummary(unreadMessages, users),
+    [unreadMessages, users]
+  );
+  const summary = remoteSummary || hardcodedSummary || localSummary;
   const lastReadTime = unreadMessages[0]?.timestamp;
 
   const authorIds = [...new Set(unreadMessages.map((m) => m.authorId))].slice(0, 4);
   const authorUsers = authorIds.map((id) => users.find((u) => u.id === id)).filter(Boolean);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    // Only attempt preview generation for real channels (DM preview isn't implemented in backend routes).
+    if (!channelId || dmId) {
+      setRemoteSummary(null);
+      return;
+    }
+
+    // If not logged in yet, keep existing behavior.
+    if (!apiService.isAuthenticated()) {
+      setRemoteSummary(null);
+      return;
+    }
+
+    void (async () => {
+      try {
+        const result = await apiService.getChannelPreview(channelId, { maxHighlights: 5 });
+        if (cancelled) return;
+        const s = highlightsToSummary(result?.highlights);
+        setRemoteSummary(s);
+      } catch {
+        if (cancelled) return;
+        setRemoteSummary(null);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [channelId, dmId, unreadMessages.length]);
 
   return (
     <div

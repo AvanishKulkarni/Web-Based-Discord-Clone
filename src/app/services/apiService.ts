@@ -49,6 +49,22 @@ export interface Channel {
   messages?: any[];
 }
 
+export interface ManualSummaryResult {
+  source: 'cache' | 'live';
+  summary: string;
+  format: 'bullets' | 'paragraph';
+  messageCount: number;
+  generatedAt: string;
+}
+
+export interface ChannelPreviewResult {
+  source: 'cache' | 'live';
+  unreadCount: number;
+  timeRange: string | null;
+  highlights: any;
+  lastMessageTime: string | null;
+}
+
 class ApiService {
   private token: string | null = null;
 
@@ -317,6 +333,33 @@ class ApiService {
       body: JSON.stringify({ userId }),
     });
     return response.data?.directMessage;
+  }
+
+  // AI Summary / Preview Methods
+  async createManualSummary(payload: {
+    channelId: string;
+    options?: { maxMessages?: number; format?: 'bullets' | 'paragraph' };
+  }): Promise<ManualSummaryResult> {
+    const response = await this.request<ManualSummaryResult>('/api/v1/summaries/manual', {
+      method: 'POST',
+      body: JSON.stringify({
+        channelId: payload.channelId,
+        options: payload.options || {},
+      }),
+    });
+    return response.data!;
+  }
+
+  async getChannelPreview(channelId: string, options?: { maxHighlights?: number }): Promise<ChannelPreviewResult> {
+    const maxHighlights = options?.maxHighlights;
+    const endpoint =
+      typeof maxHighlights === 'number'
+        ? `/api/v1/previews/channels/${encodeURIComponent(channelId)}?maxHighlights=${encodeURIComponent(
+            String(maxHighlights)
+          )}`
+        : `/api/v1/previews/channels/${encodeURIComponent(channelId)}`;
+    const response = await this.request<ChannelPreviewResult>(endpoint, { method: 'GET' });
+    return response.data!;
   }
 }
 
